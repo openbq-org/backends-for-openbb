@@ -201,7 +201,7 @@ When rows and columns are not enough, the endpoint returns something else and `d
 | `maps_marks` | `style`: `signs`, `ranks`, `categories` | Rows, or a map | A sign and a tag from two columns; ranks, highlights and their line in the legend; a colour for each category |
 | `maps_file` | `format`: `geojson`, `kml`, `kmz`, `shapefile`, `gpx` | A file | The five file answers. The same files are served raw under `/maps/files/` |
 | `maps_sources` | `turn_on`: `none`, or the id of a source | Rows, or a map | Five map sources declared in `data.map.sources`, turned on by the reader or by the endpoint |
-| `maps_group_table` + `maps_group_map` | `state` (shared) | Rows | A table and a map in one parameter group: a click in the table moves the map |
+| `maps_group_table` + `maps_group_map` | `state` (shared, multi-select) | Table rows and layered map | Click a table row or choose one state to frame its boundary and stores. Choose several to see their stores on a contiguous U.S. map. Clearing the selection shows the national view with no stores. |
 
 The code is in `widgets_maps.py` (rows), `widgets_maps_layers.py` (maps with layers), `widgets_maps_files.py` (files and sources) and `widgets_maps_data.py` (the synthetic data and the PNG, zip and shapefile writers). The docstring of each endpoint shows the shape of the answer for each value of its parameter.
 

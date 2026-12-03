@@ -16,7 +16,7 @@ maps with layers; part 3 (widgets_maps_files.py) returns files and declares
 map sources.
 """
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException, Response
 
 from core import register_widget
 from widgets_maps_data import (
@@ -24,6 +24,8 @@ from widgets_maps_data import (
     STATES,
     YEARS,
     offices,
+    png,
+    store_points,
     one_of,
     state_metric,
     stores,
@@ -245,6 +247,17 @@ def maps_state_options():
     return [{"label": STATE_NAMES[usps], "value": usps} for usps in with_stores]
 
 
+STATE_PICKER = {
+    "paramName": "state",
+    "description": "Choose one state for a close-up or several for the U.S. view",
+    "value": "TX",
+    "label": "State",
+    "type": "endpoint",
+    "optionsEndpoint": "/maps_state_options",
+    "multiSelect": True,
+}
+
+
 @register_widget({
     "name": "Map - Stores by state (table)",
     "description": "Revenue by state. Click a state to move the map beside it, which shares the parameter 'state' (synthetic).",
@@ -252,16 +265,7 @@ def maps_state_options():
     "type": "table",
     "endpoint": "maps_group_table",
     "gridData": {"w": 16, "h": 13},
-    "params": [
-        {
-            "paramName": "state",  # Shared paramName with the maps_group_map widget
-            "description": "The state the map beside this table shows",
-            "value": "TX",
-            "label": "State",
-            "type": "endpoint",
-            "optionsEndpoint": "/maps_state_options",  # Shared endpoint with maps_group_map
-        }
-    ],
+    "params": [STATE_PICKER],
     "data": {
         "table": {
             "showAll": True,
@@ -299,42 +303,67 @@ def maps_group_table(state: str = "TX"):
     ]
 
 
+# A single opaque zoom-zero tile covers the country basemap at every zoom.
+# The state geometry itself comes from the renderer's bundled us-states index.
+STORE_BACKDROP = {
+    "id": "store-backdrop",
+    "name": "Plain backdrop",
+    "kind": "raster-tiles",
+    "role": "imagery",
+    "endpoint": "maps/tiles/store-backdrop/{z}/{x}/{y}.png",
+    "attribution": "Reference backend",
+    "minzoom": 0,
+    "maxzoom": 0,
+    "tileSize": 256,
+    "opacity": 1,
+}
+BACKDROP_TILE = png(256, 256, lambda x, y: (23, 33, 49, 255), block=256)
+
+
+@router.get("/maps/tiles/store-backdrop/{z}/{x}/{y}.png")
+def store_backdrop(z: int, x: int, y: int):
+    if (z, x, y) != (0, 0, 0):
+        raise HTTPException(status_code=404, detail="Unknown backdrop tile")
+    return Response(BACKDROP_TILE, media_type="image/png")
+
+
 @register_widget({
-    "name": "Map - Stores of the selected state",
-    "description": "The stores of one state, chosen in the parameter 'state' or by a click in the table beside it (synthetic).",
+    "name": "Map - Stores in selected states",
+    "description": "Choose one state to see its outline and stores, or several to compare their stores on the U.S. map (synthetic).",
     "category": "Maps",
     "type": "map",
     "endpoint": "maps_group_map",
     "gridData": {"w": 24, "h": 13},
-    "params": [
-        {
-            "paramName": "state",  # Must match the groupBy.paramName of the table widget
-            "description": "The state whose stores are drawn",
-            "value": "TX",
-            "label": "State",
-            "type": "endpoint",
-            "optionsEndpoint": "/maps_state_options",
-        }
-    ],
-    "data": {
-        "map": {
-            "lat": "lat",
-            "lon": "lon",
-            "label": "city",
-            "tag": "city",
-            "value": "revenue_musd",
-            "size": "revenue_musd",
-            "props": ["state", "headcount"],
-            "valueLabel": "Revenue (USD m, synthetic)",
-        }
-    },
+    "params": [STATE_PICKER],
+    "data": {"map": {"sources": [STORE_BACKDROP]}},
 })
 @router.get("/maps_group_map")
 def maps_group_map(state: str = "TX"):
-    """A map in a parameter group: it follows the state picked in the table.
+    """Frame one state by its boundary, or use the national view for a comparison."""
+    selected = {part.strip().upper() for part in state.split(",") if part.strip()}
+    for code in selected:
+        one_of("state", code, STATE_NAMES)
 
-    Get right: the map and the table declare the SAME "paramName" (and the same
-    "optionsEndpoint"), and apps.json puts both in one group. The endpoint just
-    filters by the parameter; the map opens on the rows it gets.
-    """
-    return [row for row in stores() if row["state"] == state.upper()]
+    single_state = len(selected) == 1
+    visible_codes = selected if single_state else STATE_NAMES.keys() - {"AK", "HI"}
+    boundaries = [
+        {"code": code, "label": name}
+        for code, name, _ in STATES
+        if code in visible_codes
+    ]
+    points = [
+        {**point, "state": point["props"]["state"], "tag": point["label"], "size": point["value"]}
+        for point in store_points() if point["props"]["state"] in selected
+    ]
+    payload = {
+        "basemap": {"source": STORE_BACKDROP["id"]},
+        "layers": [
+            {"id": "states", "kind": "regions", "name": "State boundaries",
+             "regions": {"set": "us-states", "items": boundaries}},
+            {"id": "stores", "kind": "points", "name": "Stores",
+             "valueLabel": "Revenue (USD m, synthetic)", "points": points},
+        ],
+    }
+    if not single_state:
+        payload["view"] = {"bounds": [-125, 24, -66, 50]}
+    return payload
